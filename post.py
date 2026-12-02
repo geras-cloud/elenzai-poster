@@ -21,7 +21,7 @@ IG_ID = "17841435850166550"         # elenzai.co.uk on Instagram
 BASE_URL = "https://geras-cloud.github.io/elenzai-poster/"
 UK = ZoneInfo("Europe/London")
 HERE = os.path.dirname(os.path.abspath(__file__))
-MAX_LATE = timedelta(hours=12)      # later than this we do not post, we flag it instead
+MAX_LATE = timedelta(hours=14)      # later than this (about midnight UK for a 10:00 post) we do not post, we flag it instead
 
 
 def tok():
@@ -85,6 +85,7 @@ def post_instagram(item, dry):
 def main():
     dry = "--dry-run" in sys.argv
     only = None
+    force_late = "--force-late" in sys.argv   # hand catch-up of one approved item that is past the late limit
     if "--only" in sys.argv:
         only = sys.argv[sys.argv.index("--only") + 1]
     sched = json.load(open(os.path.join(HERE, "schedule.json"), encoding="utf-8"))
@@ -99,7 +100,9 @@ def main():
         done = state.setdefault(item["id"], {}) if not dry else {}
         if not dry and now < due:
             continue
-        if not dry and now - due > MAX_LATE and not (done.get("fb") and done.get("ig")):
+        if force_late and only:
+            done.pop("missed", None)
+        if not dry and not force_late and now - due > MAX_LATE and not (done.get("fb") and done.get("ig")):
             if not done.get("missed"):
                 print(f"{item['id']}: more than 12 hours late, not posting. Check it by hand.")
                 done["missed"] = True
