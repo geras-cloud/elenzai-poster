@@ -21,6 +21,7 @@ IG_ID = "17841435850166550"         # elenzai.co.uk on Instagram
 BASE_URL = "https://geras-cloud.github.io/elenzai-poster/"
 UK = ZoneInfo("Europe/London")
 HERE = os.path.dirname(os.path.abspath(__file__))
+STORY_FROM = "2026-12-05"         # from this date each reel is also shared as a Story on both platforms
 MAX_LATE = timedelta(hours=14)      # later than this (about midnight UK for a 10:00 post) we do not post, we flag it instead
 
 
@@ -82,6 +83,38 @@ def post_instagram(item, dry):
     return p.get("id")
 
 
+def wait_ig(cid):
+    for _ in range(40):                       # up to about 7 minutes
+        s = call(f"{GRAPH}/{cid}?" + urllib.parse.urlencode({"fields": "status_code,status", "access_token": tok()}))
+        code = s.get("status_code")
+        if code == "FINISHED":
+            return
+        if code in ("ERROR", "EXPIRED"):
+            raise RuntimeError(f"Instagram processing failed: {s}")
+        time.sleep(10)
+    raise RuntimeError("Instagram took too long to process the video")
+
+
+def story_facebook(item):
+    video_url = BASE_URL + item["video"]
+    start = call(f"{GRAPH}/{PAGE_ID}/video_stories", {"upload_phase": "start", "access_token": tok()})
+    video_id, upload_url = start["video_id"], start["upload_url"]
+    up = call(upload_url, data={}, headers={"Authorization": "OAuth " + tok(), "file_url": video_url})
+    if not up.get("success"):
+        raise RuntimeError(f"Facebook story upload did not succeed: {up}")
+    fin = call(f"{GRAPH}/{PAGE_ID}/video_stories", {"upload_phase": "finish", "video_id": video_id, "access_token": tok()})
+    print(f"  facebook story: published post_id={fin.get('post_id')}")
+    return fin.get("post_id") or video_id
+
+
+def story_instagram(item):
+    c = call(f"{GRAPH}/{IG_ID}/media", {"media_type": "STORIES", "video_url": BASE_URL + item["video"], "access_token": tok()})
+    wait_ig(c["id"])
+    p = call(f"{GRAPH}/{IG_ID}/media_publish", {"creation_id": c["id"], "access_token": tok()})
+    print(f"  instagram story: published media_id={p.get('id')}")
+    return p.get("id")
+
+
 def main():
     dry = "--dry-run" in sys.argv
     only = None
@@ -109,11 +142,14 @@ def main():
                 failures += 1
             continue
         print(f"{item['id']} ({item['date']} {item['time']} UK){' [dry run]' if dry else ''}")
-        for name, fn in (("fb", post_facebook), ("ig", post_instagram)):
+        jobs = [("fb", lambda it: post_facebook(it, dry)), ("ig", lambda it: post_instagram(it, dry))]
+        if not dry and item["date"] >= STORY_FROM and now - due <= MAX_LATE:
+            jobs += [("fb_story", story_facebook), ("ig_story", story_instagram)]   # Stories only on the day, never for old posts
+        for name, fn in jobs:
             if done.get(name):
                 continue
             try:
-                res = fn(item, dry)
+                res = fn(item)
                 if not dry:
                     done[name] = res
             except Exception as e:  # keep going so one platform failing does not block the other
