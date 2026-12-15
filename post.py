@@ -108,11 +108,21 @@ def story_facebook(item):
 
 
 def story_instagram(item):
-    c = call(f"{GRAPH}/{IG_ID}/media", {"media_type": "STORIES", "video_url": BASE_URL + item["video"], "access_token": tok()})
-    wait_ig(c["id"])
-    p = call(f"{GRAPH}/{IG_ID}/media_publish", {"creation_id": c["id"], "access_token": tok()})
-    print(f"  instagram story: published media_id={p.get('id')}")
-    return p.get("id")
+    # Instagram sometimes fails to fetch the video on one try (error 2207085) although the same file works
+    # on the next. Make a fresh container and try again, up to 3 times, before giving up.
+    last = None
+    for attempt in range(1, 4):
+        try:
+            c = call(f"{GRAPH}/{IG_ID}/media", {"media_type": "STORIES", "video_url": BASE_URL + item["video"], "access_token": tok()})
+            wait_ig(c["id"])
+            p = call(f"{GRAPH}/{IG_ID}/media_publish", {"creation_id": c["id"], "access_token": tok()})
+            print(f"  instagram story: published media_id={p.get('id')} (attempt {attempt})")
+            return p.get("id")
+        except Exception as e:
+            last = e
+            print(f"  instagram story attempt {attempt} failed: {e}")
+            time.sleep(30)
+    raise last
 
 
 def main():
